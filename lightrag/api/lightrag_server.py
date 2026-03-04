@@ -51,6 +51,7 @@ from lightrag.api.routers.document_routes import (
 )
 from lightrag.api.routers.query_routes import create_query_routes
 from lightrag.api.routers.graph_routes import create_graph_routes
+from lightrag.api.routers.agent_routes import create_agent_routes
 from lightrag.api.routers.ollama_api import OllamaAPI
 
 from lightrag.utils import logger, set_verbose_debug
@@ -507,7 +508,9 @@ def create_app(args):
             # Use pre-processed configuration to avoid repeated parsing
             kwargs["timeout"] = llm_timeout
             if config_cache.openai_llm_options:
-                kwargs.update(config_cache.openai_llm_options)
+                merged_kwargs = dict(config_cache.openai_llm_options)
+                merged_kwargs.update(kwargs)
+                kwargs = merged_kwargs
 
             return await openai_complete_if_cache(
                 args.llm_model,
@@ -544,7 +547,9 @@ def create_app(args):
             # Use pre-processed configuration to avoid repeated parsing
             kwargs["timeout"] = llm_timeout
             if config_cache.openai_llm_options:
-                kwargs.update(config_cache.openai_llm_options)
+                merged_kwargs = dict(config_cache.openai_llm_options)
+                merged_kwargs.update(kwargs)
+                kwargs = merged_kwargs
 
             return await azure_openai_complete_if_cache(
                 args.llm_model,
@@ -1074,6 +1079,8 @@ def create_app(args):
             },
             enable_llm_cache_for_entity_extract=args.enable_llm_cache_for_extract,
             enable_llm_cache=args.enable_llm_cache,
+            disable_index_llm_thinking=args.disable_index_llm_thinking,
+            index_llm_binding=args.llm_binding,
             rerank_model_func=rerank_model_func,
             max_parallel_insert=args.max_parallel_insert,
             max_graph_nodes=args.max_graph_nodes,
@@ -1097,6 +1104,7 @@ def create_app(args):
     )
     app.include_router(create_query_routes(rag, api_key, args.top_k))
     app.include_router(create_graph_routes(rag, api_key))
+    app.include_router(create_agent_routes(rag, api_key))
 
     # Add Ollama API routes
     ollama_api = OllamaAPI(rag, top_k=args.top_k, api_key=api_key)
@@ -1268,6 +1276,7 @@ def create_app(args):
                     "vector_storage": args.vector_storage,
                     "enable_llm_cache_for_extract": args.enable_llm_cache_for_extract,
                     "enable_llm_cache": args.enable_llm_cache,
+                    "disable_index_llm_thinking": args.disable_index_llm_thinking,
                     "workspace": default_workspace,
                     "max_graph_nodes": args.max_graph_nodes,
                     # Rerank configuration

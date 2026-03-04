@@ -225,6 +225,16 @@ class LightRAG:
         )
     )
 
+    disable_index_llm_thinking: bool = field(
+        default=get_env_value("DISABLE_INDEX_LLM_THINKING", False, bool)
+    )
+    """Disable LLM thinking/reasoning during indexing-related calls when supported by provider."""
+
+    index_llm_binding: str = field(
+        default=get_env_value("LLM_BINDING", "", str)
+    )
+    """LLM binding hint used to apply provider-specific indexing call options."""
+
     # Text chunking
     # ---
 

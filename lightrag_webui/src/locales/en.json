@@ -10,6 +10,7 @@
     "documents": "Documents",
     "knowledgeGraph": "Knowledge Graph",
     "retrieval": "Retrieval",
+    "agent": "Agent",
     "api": "API",
     "projectRepository": "Project Repository",
     "logout": "Logout",
@@ -442,6 +443,44 @@
       "userPromptPlaceholder": "Enter custom prompt (optional)",
       "enableRerank": "Enable Rerank",
       "enableRerankTooltip": "Enable reranking for retrieved text chunks. If True but no rerank model is configured, a warning will be issued. Default is True."
+    }
+  },
+  "agentPanel": {
+    "title": "Agent Mode",
+    "messages": "{{count}} messages",
+    "ragSearching": "Searching knowledge base...",
+    "startPrompt": "Start a conversation with the Agent",
+    "startHint": "The Agent can use RAG tools to retrieve information when needed",
+    "chat": {
+      "clear": "Clear",
+      "send": "Send",
+      "placeholder": "Type a message to start conversation...",
+      "error": "Error: Failed to get response"
+    },
+    "chatMessage": {
+      "copyTooltip": "Copy to clipboard",
+      "copyEmpty": "No content to copy",
+      "copySuccess": "Content copied to clipboard",
+      "copyFailed": "Failed to copy content",
+      "copyError": "Copy operation failed",
+      "thinking": "Thinking...",
+      "thinkingTime": "Thinking time {{time}}s",
+      "toolCall": "Tool Call"
+    },
+    "settings": {
+      "title": "Agent Settings",
+      "description": "Configure Agent behavior and parameters",
+      "systemPrompt": "System Prompt",
+      "systemPromptTooltip": "Define the AI assistant's role and behavior",
+      "systemPromptPlaceholder": "Enter system prompt...",
+      "autoRag": "Auto RAG",
+      "autoRagTooltip": "Allow Agent to automatically use RAG when needed",
+      "maxHistoryTurns": "Max History Turns",
+      "maxHistoryTurnsTooltip": "Maximum number of conversation turns to keep in context",
+      "maxHistoryTurnsPlaceholder": "10",
+      "resetToDefault": "Reset to default",
+      "aboutTitle": "About Agent Mode",
+      "aboutDescription": "Agent mode maintains conversation context across multiple turns. The Agent can intelligently decide when to use RAG tools to retrieve information from the knowledge base."
     }
   },
   "apiSite": {

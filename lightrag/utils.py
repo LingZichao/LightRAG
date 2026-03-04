@@ -1943,6 +1943,7 @@ async def use_llm_func_with_cache(
     cache_type: str = "extract",
     chunk_id: str | None = None,
     cache_keys_collector: list = None,
+    llm_call_kwargs: dict[str, Any] | None = None,
 ) -> tuple[str, int]:
     """Call LLM function with cache support and text sanitization
 
@@ -1961,6 +1962,7 @@ async def use_llm_func_with_cache(
         chunk_id: Chunk identifier to store in cache
         text_chunks_storage: Text chunks storage to update llm_cache_list
         cache_keys_collector: Optional list to collect cache keys for batch processing
+        llm_call_kwargs: Optional provider-specific kwargs passed to the LLM call
 
     Returns:
         tuple[str, int]: (LLM response text, timestamp)
@@ -1994,6 +1996,8 @@ async def use_llm_func_with_cache(
             prompt_parts.append(safe_system_prompt)
         if history:
             prompt_parts.append(history)
+        if llm_call_kwargs:
+            prompt_parts.append(json.dumps(llm_call_kwargs, sort_keys=True))
         _prompt = "\n".join(prompt_parts)
 
         arg_hash = compute_args_hash(_prompt)
@@ -2025,6 +2029,8 @@ async def use_llm_func_with_cache(
             kwargs["history_messages"] = safe_history_messages
         if max_tokens is not None:
             kwargs["max_tokens"] = max_tokens
+        if llm_call_kwargs:
+            kwargs.update(llm_call_kwargs)
 
         res: str = await use_llm_func(
             safe_user_prompt, system_prompt=safe_system_prompt, **kwargs
@@ -2059,6 +2065,8 @@ async def use_llm_func_with_cache(
         kwargs["history_messages"] = safe_history_messages
     if max_tokens is not None:
         kwargs["max_tokens"] = max_tokens
+    if llm_call_kwargs:
+        kwargs.update(llm_call_kwargs)
 
     try:
         res = await use_llm_func(

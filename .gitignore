@@ -39,6 +39,7 @@ temp/
 .idea/
 .vscode/
 .vscode/settings.json
+.qoder/
 
 # Framework-specific files
 local_neo4jWorkDir/

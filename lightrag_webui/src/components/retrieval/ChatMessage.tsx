@@ -42,6 +42,18 @@ export type MessageWithError = Message & {
    * Used to prevent red error text during streaming of incomplete LaTeX formulas.
    */
   latexRendered?: boolean
+  /**
+   * Tool calls made by the assistant (e.g., rag_search)
+   */
+  toolCalls?: Array<{ name: string; arguments: Record<string, any> }>
+  /**
+   * Knowledge base overview from RAG tool results
+   */
+  knowledgeBaseOverview?: string
+  /**
+   * Indicates if RAG tool is currently executing
+   */
+  isRagLoading?: boolean
 }
 
 // Restore original component definition and export
@@ -219,6 +231,45 @@ export const ChatMessage = ({
           )}
         </div>
       )}
+
+      {/* Tool calls display - show RAG search parameters */}
+      {message.toolCalls && message.toolCalls.length > 0 && (
+        <div className="mt-2 space-y-2">
+          {message.toolCalls.map((toolCall: { name: string; arguments: Record<string, any> }, index: number) => (
+            <div
+              key={index}
+              className="border border-primary/30 dark:border-primary/50 bg-primary/5 dark:bg-primary/10 rounded-md p-3"
+            >
+              <div className="flex items-center gap-2 mb-1">
+                <span className="text-xs font-semibold text-primary">
+                  🔧 {toolCall.name}
+                </span>
+                {message.isRagLoading && toolCall.name === 'rag_search' && (
+                  <LoaderIcon className="size-3 animate-spin text-primary" />
+                )}
+              </div>
+              <div className="text-xs text-foreground/80 font-mono bg-muted/50 dark:bg-muted/30 rounded p-2 overflow-x-auto">
+                {JSON.stringify(toolCall.arguments, null, 2)}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Knowledge base overview display */}
+      {message.knowledgeBaseOverview && (
+        <div className="mt-2 border border-blue-300 dark:border-blue-600 bg-blue-50 dark:bg-blue-950/50 rounded-md p-3">
+          <div className="flex items-center gap-2 mb-1">
+            <span className="text-xs font-semibold text-blue-600 dark:text-blue-400">
+              📚 Knowledge Base Overview
+            </span>
+          </div>
+          <div className="text-xs text-foreground/80">
+            {message.knowledgeBaseOverview}
+          </div>
+        </div>
+      )}
+
       {/* Main content display */}
       {finalDisplayContent && (
         <div className="relative">

@@ -352,12 +352,29 @@ async def _summarize_descriptions(
     )
     use_prompt = prompt_template.format(**context_base)
 
+    disable_index_llm_thinking = global_config.get("disable_index_llm_thinking", False)
+    llm_binding = str(global_config.get("index_llm_binding", "") or "").lower()
+    index_llm_call_kwargs: dict[str, Any] = {}
+    if disable_index_llm_thinking:
+        if llm_binding in ["openai", "azure_openai"]:
+            index_llm_call_kwargs = {
+                "extra_body": {
+                    "reasoning": {"enabled": False},
+                    "enable_thinking": False,
+                }
+            }
+        elif llm_binding == "gemini":
+            index_llm_call_kwargs = {
+                "generation_config": {"thinking_config": {"thinking_budget": 0}}
+            }
+
     # Use LLM function with cache (higher priority for summary generation)
     summary, _ = await use_llm_func_with_cache(
         use_prompt,
         use_llm_func,
         llm_response_cache=llm_response_cache,
         cache_type="summary",
+        llm_call_kwargs=index_llm_call_kwargs,
     )
 
     # Check summary token length against embedding limit
@@ -2781,6 +2798,22 @@ async def extract_entities(
 
     use_llm_func: callable = global_config["llm_model_func"]
     entity_extract_max_gleaning = global_config["entity_extract_max_gleaning"]
+    disable_index_llm_thinking = global_config.get("disable_index_llm_thinking", False)
+    llm_binding = str(global_config.get("index_llm_binding", "") or "").lower()
+
+    index_llm_call_kwargs: dict[str, Any] = {}
+    if disable_index_llm_thinking:
+        if llm_binding in ["openai", "azure_openai"]:
+            index_llm_call_kwargs = {
+                "extra_body": {
+                    "reasoning": {"enabled": False},
+                    "enable_thinking": False,
+                }
+            }
+        elif llm_binding == "gemini":
+            index_llm_call_kwargs = {
+                "generation_config": {"thinking_config": {"thinking_budget": 0}}
+            }
 
     ordered_chunks = list(chunks.items())
     # add language and example number params to prompt
@@ -2850,6 +2883,7 @@ async def extract_entities(
             cache_type="extract",
             chunk_id=chunk_key,
             cache_keys_collector=cache_keys_collector,
+            llm_call_kwargs=index_llm_call_kwargs,
         )
 
         history = pack_user_ass_to_openai_messages(
@@ -2897,6 +2931,7 @@ async def extract_entities(
                     cache_type="extract",
                     chunk_id=chunk_key,
                     cache_keys_collector=cache_keys_collector,
+                    llm_call_kwargs=index_llm_call_kwargs,
                 )
 
                 # Process gleaning result separately with file path

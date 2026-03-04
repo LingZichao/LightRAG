@@ -138,10 +138,32 @@ export type QueryRequest = {
   user_prompt?: string
   /** Enable reranking for retrieved text chunks. If True but no rerank model is configured, a warning will be issued. Default is True. */
   enable_rerank?: boolean
+  /** List of high-level keywords to prioritize in retrieval. Leave empty to use the LLM to generate the keywords. */
+  hl_keywords?: string[]
+  /** List of low-level keywords to refine retrieval focus. Leave empty to use the LLM to generate the keywords. */
+  ll_keywords?: string[]
 }
 
 export type QueryResponse = {
   response: string
+}
+
+// Agent types
+export type AgentChatRequest = {
+  query: string
+  system_prompt?: string
+  auto_rag?: boolean
+  conversation_history?: Message[]
+  stream?: boolean
+}
+
+export type AgentChatResponse = {
+  response: string
+  tool_calls?: Array<{
+    name: string
+    arguments: Record<string, any>
+    knowledge_base_overview?: string
+  }>
 }
 
 export type EntityUpdateResponse = {
@@ -1018,4 +1040,268 @@ export const getDocumentsPaginated = async (request: DocumentsRequest): Promise<
 export const getDocumentStatusCounts = async (): Promise<StatusCountsResponse> => {
   const response = await axiosInstance.get('/documents/status_counts')
   return response.data
+}
+
+// ========== Agent API ==========
+
+/**
+ * Agent chat - non-streaming
+ * @param request Agent chat request
+ * @returns Promise with agent response
+ */
+export const agentChat = async (request: AgentChatRequest): Promise<AgentChatResponse> => {
+  const response = await axiosInstance.post('/agent/chat', request)
+  return response.data
+}
+
+/**
+ * Agent chat - streaming
+ * @param request Agent chat request
+ * @param onChunk Callback for each response chunk
+ * @param onError Optional callback for errors
+ */
+export const agentChatStream = async (
+  request: AgentChatRequest,
+  onChunk: (chunk: string) => void,
+  onError?: (error: string) => void,
+  onToolCalls?: (toolCalls: NonNullable<AgentChatResponse['tool_calls']>) => void
+) => {
+  const apiKey = useSettingsStore.getState().apiKey;
+  const token = localStorage.getItem('LIGHTRAG-API-TOKEN');
+  const headers: HeadersInit = {
+    'Content-Type': 'application/json',
+    'Accept': 'application/x-ndjson',
+  };
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  if (apiKey) {
+    headers['X-API-Key'] = apiKey;
+  }
+
+  try {
+    const response = await fetch(`${backendBaseUrl}/agent/chat/stream`, {
+      method: 'POST',
+      headers: headers,
+      body: JSON.stringify(request),
+    });
+
+    if (!response.ok) {
+      // Handle 401 Unauthorized error specifically
+      if (response.status === 401) {
+        const authStore = useAuthStore.getState();
+        const currentToken = localStorage.getItem('LIGHTRAG-API-TOKEN');
+        const isGuest = currentToken && authStore.isGuestMode;
+
+        if (isGuest) {
+          try {
+            // Silent refresh token for guest mode
+            const newToken = await silentRefreshGuestToken();
+
+            // Retry stream request with new token
+            const retryHeaders = { ...headers };
+            retryHeaders['Authorization'] = `Bearer ${newToken}`;
+
+            const retryResponse = await fetch(`${backendBaseUrl}/agent/chat/stream`, {
+              method: 'POST',
+              headers: retryHeaders,
+              body: JSON.stringify(request),
+            });
+
+            if (!retryResponse.ok) {
+              throw new Error(`HTTP error! status: ${retryResponse.status}`);
+            }
+
+            // Retry successful, process stream response
+            if (!retryResponse.body) {
+              throw new Error('Response body is null');
+            }
+
+            const reader = retryResponse.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split('\n');
+              buffer = lines.pop() || '';
+
+              for (const line of lines) {
+                if (line.trim()) {
+                  try {
+                    const parsed = JSON.parse(line);
+                    if (parsed.response) {
+                      onChunk(parsed.response);
+                    } else if (Array.isArray(parsed.tool_calls) && onToolCalls) {
+                      onToolCalls(parsed.tool_calls);
+                    } else if (parsed.error) {
+                      onError?.(parsed.error);
+                    }
+                  } catch (parseError) {
+                    console.error('Failed to parse JSON:', parseError, 'Line:', line);
+                    onError?.(`JSON parse error: ${parseError}`);
+                  }
+                }
+              }
+            }
+
+            // Process any remaining data in buffer
+            if (buffer.trim()) {
+              try {
+                const parsed = JSON.parse(buffer);
+                if (parsed.response) {
+                  onChunk(parsed.response);
+                } else if (Array.isArray(parsed.tool_calls) && onToolCalls) {
+                  onToolCalls(parsed.tool_calls);
+                } else if (parsed.error) {
+                  onError?.(parsed.error);
+                }
+              } catch (parseError) {
+                console.error('Failed to parse final buffer:', parseError);
+              }
+            }
+
+            return; // Successfully completed retry
+          } catch (refreshError) {
+            console.error('Failed to refresh guest token for streaming:', refreshError);
+            navigationService.navigateToLogin();
+            throw new Error('Failed to refresh authentication');
+          }
+        }
+
+        // Non-guest mode: navigate to login page
+        navigationService.navigateToLogin();
+        throw new Error('Authentication required');
+      }
+
+      let errorBody = 'Unknown error';
+      try {
+        errorBody = await response.text();
+      } catch { /* ignore */ }
+
+      const url = `${backendBaseUrl}/agent/chat/stream`;
+      throw new Error(
+        `${response.status} ${response.statusText}\n${JSON.stringify(
+          { error: errorBody }
+        )}\n${url}`
+      );
+    }
+
+    if (!response.body) {
+      throw new Error('Response body is null');
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        if (line.trim()) {
+          try {
+            const parsed = JSON.parse(line);
+            if (parsed.response) {
+              onChunk(parsed.response);
+            } else if (Array.isArray(parsed.tool_calls) && onToolCalls) {
+              onToolCalls(parsed.tool_calls);
+            } else if (parsed.error && onError) {
+              onError(parsed.error);
+            }
+          } catch (error) {
+            console.error('Error parsing stream chunk:', line, error);
+            if (onError) onError(`Error parsing server response: ${line}`);
+          }
+        }
+      }
+    }
+
+    // Process any remaining data in the buffer after the stream ends
+    if (buffer.trim()) {
+      try {
+        const parsed = JSON.parse(buffer);
+        if (parsed.response) {
+          onChunk(parsed.response);
+        } else if (Array.isArray(parsed.tool_calls) && onToolCalls) {
+          onToolCalls(parsed.tool_calls);
+        } else if (parsed.error && onError) {
+          onError(parsed.error);
+        }
+      } catch (error) {
+        console.error('Error parsing final chunk:', buffer, error);
+        if (onError) onError(`Error parsing final server response: ${buffer}`);
+      }
+    }
+
+  } catch (error) {
+    const message = errorMessage(error);
+
+    if (message === 'Authentication required') {
+      console.error('Authentication required for agent stream request');
+      if (onError) {
+        onError('Authentication required');
+      }
+      return;
+    }
+
+    const statusCodeMatch = message.match(/^(\d{3})\s/);
+    if (statusCodeMatch) {
+      const statusCode = parseInt(statusCodeMatch[1], 10);
+      let userMessage = message;
+
+      switch (statusCode) {
+        case 403:
+          userMessage = 'You do not have permission to access this resource (403 Forbidden)';
+          break;
+        case 404:
+          userMessage = 'The requested resource does not exist (404 Not Found)';
+          break;
+        case 429:
+          userMessage = 'Too many requests, please try again later (429 Too Many Requests)';
+          break;
+        case 500:
+        case 502:
+        case 503:
+        case 504:
+          userMessage = `Server error, please try again later (${statusCode})`;
+          break;
+      }
+
+      if (onError) {
+        onError(userMessage);
+      }
+      return;
+    }
+
+    if (message.includes('NetworkError') ||
+        message.includes('Failed to fetch') ||
+        message.includes('Network request failed')) {
+      if (onError) {
+        onError('Network connection error, please check your internet connection');
+      }
+      return;
+    }
+
+    if (message.includes('Error parsing') || message.includes('SyntaxError')) {
+      if (onError) {
+        onError('Error processing response data');
+      }
+      return;
+    }
+
+    if (onError) {
+      onError(message);
+    } else {
+      console.error('No error handler provided for agent stream error:', message);
+    }
+  }
 }

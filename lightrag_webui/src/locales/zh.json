@@ -10,6 +10,7 @@
     "documents": "文档",
     "knowledgeGraph": "知识图谱",
     "retrieval": "检索",
+    "agent": "智能体",
     "api": "API",
     "projectRepository": "项目仓库",
     "logout": "退出登录",
@@ -442,6 +443,44 @@
       "userPromptPlaceholder": "输入自定义提示词（可选）",
       "enableRerank": "启用重排",
       "enableRerankTooltip": "为检索到的文本块启用重排。如果为True但未配置重排模型，将发出警告。默认为True。"
+    }
+  },
+  "agentPanel": {
+    "title": "智能体模式",
+    "messages": "{{count}} 条消息",
+    "ragSearching": "正在搜索知识库...",
+    "startPrompt": "开始与智能体对话",
+    "startHint": "智能体可以根据需要使用RAG工具检索信息",
+    "chat": {
+      "clear": "清空",
+      "send": "发送",
+      "placeholder": "输入消息开始对话...",
+      "error": "错误：获取响应失败"
+    },
+    "chatMessage": {
+      "copyTooltip": "复制到剪贴板",
+      "copyEmpty": "没有内容可复制",
+      "copySuccess": "内容已复制到剪贴板",
+      "copyFailed": "复制内容失败",
+      "copyError": "复制操作失败",
+      "thinking": "正在思考...",
+      "thinkingTime": "思考用时 {{time}} 秒",
+      "toolCall": "工具调用"
+    },
+    "settings": {
+      "title": "智能体设置",
+      "description": "配置智能体行为和参数",
+      "systemPrompt": "系统提示词",
+      "systemPromptTooltip": "定义AI助手的角色和行为",
+      "systemPromptPlaceholder": "输入系统提示词...",
+      "autoRag": "自动RAG",
+      "autoRagTooltip": "允许智能体在需要时自动使用RAG",
+      "maxHistoryTurns": "最大历史轮次",
+      "maxHistoryTurnsTooltip": "上下文中保留的最大对话轮次数",
+      "maxHistoryTurnsPlaceholder": "10",
+      "resetToDefault": "重置为默认值",
+      "aboutTitle": "关于智能体模式",
+      "aboutDescription": "智能体模式在多轮对话中保持上下文。智能体可以智能地决定何时使用RAG工具从知识库中检索信息。"
     }
   },
   "apiSite": {

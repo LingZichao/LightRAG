@@ -374,6 +374,9 @@ def parse_args() -> argparse.Namespace:
         "ENABLE_LLM_CACHE_FOR_EXTRACT", True, bool
     )
     args.enable_llm_cache = get_env_value("ENABLE_LLM_CACHE", True, bool)
+    args.disable_index_llm_thinking = get_env_value(
+        "DISABLE_INDEX_LLM_THINKING", False, bool
+    )
 
     # Set document_loading_engine from --docling flag
     if args.docling:

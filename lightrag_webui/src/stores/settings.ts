@@ -6,7 +6,7 @@ import { Message, QueryRequest } from '@/api/lightrag'
 
 type Theme = 'dark' | 'light' | 'system'
 type Language = 'en' | 'zh' | 'fr' | 'ar' | 'zh_TW' | 'ru' | 'ja' | 'de' | 'uk' | 'ko'
-type Tab = 'documents' | 'knowledge-graph' | 'retrieval' | 'api'
+type Tab = 'documents' | 'knowledge-graph' | 'retrieval' | 'agent' | 'api'
 
 interface SettingsState {
   // Document manager settings
@@ -61,6 +61,17 @@ interface SettingsState {
 
   querySettings: Omit<QueryRequest, 'query'>
   updateQuerySettings: (settings: Partial<QueryRequest>) => void
+
+  // Agent mode settings
+  agentHistory: Message[]
+  setAgentHistory: (history: Message[]) => void
+
+  agentSettings: {
+    system_prompt: string
+    auto_rag: boolean
+    max_history_turns: number
+  }
+  updateAgentSettings: (settings: Partial<SettingsState['agentSettings']>) => void
 
   // Auth settings
   apiKey: string | null
@@ -119,10 +130,17 @@ const useSettingsStoreBase = create<SettingsState>()(
       documentsPageSize: 10,
 
       retrievalHistory: [],
+      agentHistory: [],
       userPromptHistory: [],
 
+      agentSettings: {
+        system_prompt: 'You are a helpful AI assistant. You can use the RAG tool to retrieve information when needed.',
+        auto_rag: true,
+        max_history_turns: 10
+      },
+
       querySettings: {
-        mode: 'global',
+        mode: 'mix',
         top_k: 40,
         chunk_top_k: 20,
         max_entity_tokens: 6000,
@@ -187,6 +205,14 @@ const useSettingsStoreBase = create<SettingsState>()(
       setCurrentTab: (tab: Tab) => set({ currentTab: tab }),
 
       setRetrievalHistory: (history: Message[]) => set({ retrievalHistory: history }),
+
+      setAgentHistory: (history: Message[]) => set({ agentHistory: history }),
+
+      updateAgentSettings: (settings: Partial<SettingsState['agentSettings']>) => {
+        set((state) => ({
+          agentSettings: { ...state.agentSettings, ...settings }
+        }))
+      },
 
       updateQuerySettings: (settings: Partial<QueryRequest>) => {
         // Filter out history_turns to prevent changes, always keep it as 0

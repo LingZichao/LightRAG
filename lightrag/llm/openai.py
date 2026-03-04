@@ -1,6 +1,10 @@
 from ..utils import verbose_debug, VERBOSE_DEBUG
 import os
 import logging
+import asyncio
+import io
+import json
+import uuid
 
 from collections.abc import AsyncIterator
 
@@ -77,6 +81,206 @@ class InvalidResponseError(Exception):
 
 # Module-level cache for tiktoken encodings
 _TIKTOKEN_ENCODING_CACHE: dict[str, Any] = {}
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    """Read boolean from environment variable."""
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _use_aliyun_batch_file_for_embeddings(
+    base_url: str | None,
+    texts: list[str],
+    use_azure: bool,
+) -> bool:
+    """Determine whether to route embedding requests to Aliyun Batch File API."""
+    if use_azure:
+        return False
+
+    if not _env_bool("OPENAI_EMBEDDING_USE_BATCH_FILE", False):
+        return False
+
+    if not base_url or "dashscope" not in base_url:
+        return False
+
+    min_texts = int(os.getenv("OPENAI_EMBEDDING_BATCH_MIN_TEXTS", "32"))
+    return len(texts) >= max(1, min_texts)
+
+
+async def _read_openai_file_text(openai_async_client: AsyncOpenAI, file_id: str) -> str:
+    """Read OpenAI file content and normalize into UTF-8 text."""
+    file_response = await openai_async_client.files.content(file_id)
+
+    text_attr = getattr(file_response, "text", None)
+    if isinstance(text_attr, str):
+        return text_attr
+
+    content_attr = getattr(file_response, "content", None)
+    if isinstance(content_attr, bytes):
+        return content_attr.decode("utf-8")
+    if isinstance(content_attr, str):
+        return content_attr
+
+    read_method = getattr(file_response, "read", None)
+    if callable(read_method):
+        raw = read_method()
+        if asyncio.iscoroutine(raw):
+            raw = await raw
+        if isinstance(raw, bytes):
+            return raw.decode("utf-8")
+        if isinstance(raw, str):
+            return raw
+
+    return str(file_response)
+
+
+async def _openai_embed_via_aliyun_batch_file(
+    openai_async_client: AsyncOpenAI,
+    texts: list[str],
+    api_model: str,
+    embedding_dim: int | None,
+    token_tracker: Any | None,
+) -> np.ndarray:
+    """Generate embeddings via Aliyun OpenAI-compatible Batch File API."""
+    completion_window = os.getenv("OPENAI_EMBEDDING_BATCH_COMPLETION_WINDOW", "24h")
+    poll_interval = int(os.getenv("OPENAI_EMBEDDING_BATCH_POLL_INTERVAL", "60"))
+    timeout_seconds = int(os.getenv("OPENAI_EMBEDDING_BATCH_TIMEOUT", "7200"))
+    delete_remote_files = _env_bool("OPENAI_EMBEDDING_BATCH_DELETE_FILES", True)
+
+    request_lines = []
+    for i, text in enumerate(texts):
+        request_body: dict[str, Any] = {
+            "model": api_model,
+            "input": text,
+            "encoding_format": "base64",
+        }
+        if embedding_dim is not None:
+            request_body["dimensions"] = embedding_dim
+
+        request_lines.append(
+            {
+                "custom_id": f"emb-{i}",
+                "method": "POST",
+                "url": "/v1/embeddings",
+                "body": request_body,
+            }
+        )
+
+    payload = "\n".join(json.dumps(line, ensure_ascii=False) for line in request_lines)
+    input_file = io.BytesIO(payload.encode("utf-8"))
+    input_file.name = f"lightrag-embedding-batch-{uuid.uuid4().hex}.jsonl"
+
+    uploaded_file = None
+    batch_job = None
+    try:
+        uploaded_file = await openai_async_client.files.create(
+            file=input_file,
+            purpose="batch",
+        )
+
+        batch_job = await openai_async_client.batches.create(
+            input_file_id=uploaded_file.id,
+            endpoint="/v1/embeddings",
+            completion_window=completion_window,
+        )
+
+        start_time = asyncio.get_running_loop().time()
+        terminal_states = {"completed", "failed", "expired", "cancelled"}
+
+        while True:
+            batch_job = await openai_async_client.batches.retrieve(batch_job.id)
+            status = getattr(batch_job, "status", "unknown")
+
+            if status in terminal_states:
+                break
+
+            if asyncio.get_running_loop().time() - start_time > timeout_seconds:
+                raise TimeoutError(
+                    f"Aliyun Batch embedding timeout after {timeout_seconds}s (batch_id={batch_job.id}, status={status})"
+                )
+
+            await asyncio.sleep(max(1, poll_interval))
+
+        if getattr(batch_job, "status", None) != "completed":
+            raise RuntimeError(
+                f"Aliyun Batch embedding did not complete successfully: batch_id={batch_job.id}, status={getattr(batch_job, 'status', 'unknown')}"
+            )
+
+        output_file_id = getattr(batch_job, "output_file_id", None)
+        if not output_file_id:
+            raise InvalidResponseError(
+                f"Aliyun Batch embedding completed without output_file_id (batch_id={batch_job.id})"
+            )
+
+        output_text = await _read_openai_file_text(openai_async_client, output_file_id)
+
+        by_custom_id: dict[str, Any] = {}
+        total_prompt_tokens = 0
+        total_tokens = 0
+
+        for raw_line in output_text.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+
+            result = json.loads(line)
+            custom_id = result.get("custom_id")
+            response_body = ((result.get("response") or {}).get("body") or {})
+            data = response_body.get("data") or []
+            if custom_id and data:
+                by_custom_id[custom_id] = data[0].get("embedding")
+
+            usage = response_body.get("usage") or {}
+            total_prompt_tokens += int(usage.get("prompt_tokens", 0) or 0)
+            total_tokens += int(usage.get("total_tokens", 0) or 0)
+
+        embeddings: list[np.ndarray] = []
+        for i in range(len(texts)):
+            custom_id = f"emb-{i}"
+            embedding = by_custom_id.get(custom_id)
+            if embedding is None:
+                raise InvalidResponseError(
+                    f"Missing embedding for custom_id={custom_id} in batch output"
+                )
+            if isinstance(embedding, list):
+                embeddings.append(np.array(embedding, dtype=np.float32))
+            else:
+                embeddings.append(
+                    np.frombuffer(base64.b64decode(embedding), dtype=np.float32)
+                )
+
+        if token_tracker:
+            token_tracker.add_usage(
+                {
+                    "prompt_tokens": total_prompt_tokens,
+                    "total_tokens": total_tokens,
+                }
+            )
+
+        return np.array(embeddings)
+    finally:
+        if delete_remote_files:
+            file_ids_to_delete = []
+            if uploaded_file is not None:
+                file_ids_to_delete.append(uploaded_file.id)
+            if batch_job is not None:
+                output_file_id = getattr(batch_job, "output_file_id", None)
+                error_file_id = getattr(batch_job, "error_file_id", None)
+                if output_file_id:
+                    file_ids_to_delete.append(output_file_id)
+                if error_file_id:
+                    file_ids_to_delete.append(error_file_id)
+
+            for file_id in file_ids_to_delete:
+                try:
+                    await openai_async_client.files.delete(file_id)
+                except Exception as cleanup_error:
+                    logger.warning(
+                        f"Failed to cleanup remote batch file {file_id}: {cleanup_error}"
+                    )
 
 
 def _get_tiktoken_encoding_for_model(model: str) -> Any:
@@ -158,7 +362,6 @@ def create_openai_async_client(
 
         default_headers = {
             "User-Agent": f"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_8) LightRAG/{__api_version__}",
-            "Content-Type": "application/json",
         }
 
         if client_configs is None:
@@ -815,6 +1018,18 @@ async def openai_embed(
         # Determine the correct model identifier to use
         # For Azure OpenAI, we must use the deployment name instead of the model name
         api_model = azure_deployment if use_azure and azure_deployment else model
+
+        if _use_aliyun_batch_file_for_embeddings(base_url, texts, use_azure):
+            logger.info(
+                "Using Aliyun OpenAI-compatible Batch File API for embedding generation"
+            )
+            return await _openai_embed_via_aliyun_batch_file(
+                openai_async_client=openai_async_client,
+                texts=texts,
+                api_model=api_model,
+                embedding_dim=embedding_dim,
+                token_tracker=token_tracker,
+            )
 
         # Prepare API call parameters
         api_params = {
